@@ -15,6 +15,7 @@ import { getDeviceId } from '@/lib/local-db/device';
 import type { OutboxRecord } from '@/lib/local-db/types';
 import { clockOffset } from '../merge';
 import { applyPage, readCursor, type ChangedKind, type PullResponse } from './apply';
+import { notePushedAt } from './conflicts';
 import { adopt, release } from './identity';
 import { onQueued, readOwner } from './outbox';
 import { toBatches, type PushBatch, type PushBody } from './wire';
@@ -73,6 +74,9 @@ type PushOutcome = 'done' | 'idle' | 'retry' | 'rejected' | 'unauthorized';
 
 const EVERYTHING: ReadonlySet<ChangedKind> = new Set(['progress', 'flags', 'history', 'settings']);
 
+/** A request that got no answer at all. */
+class Unreachable extends Error {}
+
 export class SyncClient {
   private queue: Promise<unknown> = Promise.resolve();
   private tabOwner: string | null = null;
@@ -80,7 +84,7 @@ export class SyncClient {
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private playingTimer: ReturnType<typeof setInterval> | undefined;
   private failures = 0;
-  private pullWaiting: Promise<void> | undefined;
+  private pullWaiting: Promise<boolean> | undefined;
   private requests = new Set<AbortController>();
   private stops: (() => void)[] = [];
   /** Counts `dispose()` calls, so a start that was overtaken does not subscribe. */
@@ -128,9 +132,16 @@ export class SyncClient {
     return this.sync();
   }
 
-  /** Push what is waiting, then pull. A server that cannot be reached is not asked twice. */
+  /**
+   * Push what is waiting, then pull. With a place waiting it goes the other way round: a device
+   * coming back has to see the other place before it writes over it (PRD: Conflict prompt). A
+   * server that cannot be reached is not asked twice.
+   */
   async sync(): Promise<void> {
-    if ((await this.flush()) !== 'retry') await this.pull();
+    if (!(await this.pullsFirst())) {
+      if ((await this.flush()) !== 'retry') await this.pull();
+    } else if (await this.pull()) await this.flush();
+    else this.backOff();
   }
 
   /** Called while the session is still valid. Gives up after a few seconds. */
@@ -180,11 +191,20 @@ export class SyncClient {
     });
   }
 
-  /** Read what changed on the server. Calls made while one waits to run share it. */
-  pull(): Promise<void> {
+  /**
+   * Read what changed on the server. Calls made while one waits to run share it. `false` when
+   * the server could not be reached.
+   */
+  pull(): Promise<boolean> {
     this.pullWaiting ??= this.run(async () => {
       this.pullWaiting = undefined;
-      await this.pullPages().catch((error) => console.warn('Could not read changes.', error));
+      return this.pullPages().then(
+        () => true,
+        (error) => {
+          console.warn('Could not read changes.', error);
+          return !(error instanceof Unreachable);
+        },
+      );
     });
     return this.pullWaiting;
   }
@@ -247,6 +267,20 @@ export class SyncClient {
     if (signedIn) await this.sync();
   }
 
+  /**
+   * Not for the first-sign-in merge, whose result is what the pull has to bring back, nor for the
+   * first pull of an account, which takes the server's rows as they are: places kept from before
+   * a sign-out have to reach the server ahead of it.
+   */
+  private async pullsFirst(): Promise<boolean> {
+    const owner = this.signedInOwner();
+    if (!owner || (await readOwner(this.deps.db)) !== owner) return false;
+    const entries = await this.waiting(owner);
+    if (entries.some((entry) => entry.merge)) return false;
+    if (!entries.some((entry) => entry.kind === 'progress')) return false;
+    return !(await readCursor(this.deps.db, owner)).initial;
+  }
+
   private async waiting(owner: string): Promise<OutboxRecord[]> {
     return this.deps.db.outbox.where('owner').equals(owner).toArray();
   }
@@ -282,10 +316,11 @@ export class SyncClient {
 
     for (const batch of batches) {
       if (this.signedInOwner() !== owner) return 'idle';
+      const body = await this.pushBody(batch);
       const response = await this.request(PUSH_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(await this.pushBody(batch)),
+        body: JSON.stringify(body),
       });
       if (response.status === 401) return 'unauthorized';
       if (response.status !== 200) {
@@ -300,8 +335,15 @@ export class SyncClient {
       if (this.signedInOwner() !== owner) return 'idle';
       // Items the server dropped (a deleted book, a setting it does not allow) can never be
       // accepted, so they leave with the rest of the batch.
-      await db.transaction('rw', db.outbox, async () => {
+      await db.transaction('rw', db.outbox, db.meta, async () => {
+        // Rows of an account that has just left keep nothing in `meta`.
+        const here = (await readOwner(db)) === owner;
         for (const sent of batch.entries) {
+          if (here && sent.kind === 'progress') {
+            // The time the sent place was written, not the time it left: a place that was late
+            // to leave must not hide what another device wrote in between.
+            await notePushedAt(db, owner, sent.item.bookId, sent.item.updatedAt);
+          }
           const current = await db.outbox.get([owner, sent.key]);
           if (current?.version === sent.version) await db.outbox.delete([owner, sent.key]);
         }
@@ -323,7 +365,11 @@ export class SyncClient {
         const { since } = await readCursor(db, owner);
         const requestedAt = now();
         const query = new URLSearchParams({ since: String(since), deviceId });
-        const response = await this.request(`${PULL_URL}?${query}`, { method: 'GET' });
+        const response = await this.request(`${PULL_URL}?${query}`, { method: 'GET' }).catch(
+          (error) => {
+            throw new Unreachable(String(error));
+          },
+        );
         if (response.status !== 200) return;
         const page = (await response.json()) as PullResponse;
         if (this.signedInOwner() !== owner) return;

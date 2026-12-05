@@ -15,7 +15,8 @@ export function fakeSyncServer(options: { now?: () => number; pageSize?: number 
   const now = options.now ?? (() => SERVER_NOW);
   const accounts = new Map<string, ReturnType<typeof account>>();
   function account() {
-    return { state: emptyState(), seqs: new Map<string, number>() };
+    const devices = new Map<string, string>();
+    return { state: emptyState(), seqs: new Map<string, number>(), devices };
   }
   let seq = 0;
   const of = (user: string) => {
@@ -52,6 +53,7 @@ export function fakeSyncServer(options: { now?: () => number; pageSize?: number 
           return false;
         });
       const target = of(user);
+      target.devices.set(deviceId, body.deviceName);
       const plan = planMerge(
         target.state,
         {
@@ -96,6 +98,7 @@ export function fakeSyncServer(options: { now?: () => number; pageSize?: number 
         flags: [],
         history: [],
         settings: [],
+        devices: [...target.devices].map(([id, name]) => ({ id, name, lastPushAt: now() })),
       } as PullResponse;
       for (const [name, n] of page) {
         const kind = name.slice(0, name.indexOf(':')) as Kind;

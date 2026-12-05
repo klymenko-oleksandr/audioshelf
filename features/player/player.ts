@@ -4,7 +4,10 @@ import { getLibraryFlagsStore } from '@/features/library/flags/use-library-flags
 import { getLibraryHistoryStore } from '@/features/library/history/use-library-history';
 import { createBrowserChannel, type SettingsChannel } from '@/features/settings/channel';
 import { getSettings, getSettingsStore } from '@/features/settings/use-settings';
+import { currentConflict } from '@/features/sync/client/conflicts';
+import { getConflictPrompt } from '@/features/sync/client/prompt-registry';
 import { getTabOwner } from '@/features/sync/client/tab-owner';
+import { getLocalDb } from '@/lib/local-db/shared';
 import { useMemo, useSyncExternalStore } from 'react';
 import { loadPlayerBook } from './data/load-book';
 import { AudioEngine, IDLE_STATE, type PlayerState } from './engine/audio-engine';
@@ -41,6 +44,10 @@ export function getPlayer(): AudioEngine {
     resolveBook: (bookId) => loadPlayerBook(bookId),
     onPlaybackStart: tabs.announce,
     settings: getSettings,
+    beforePlay: (book) => getConflictPrompt()?.beforePlay(book) ?? null,
+    // A guest has nothing to choose between.
+    isHeld: async (bookId) =>
+      getTabOwner() !== null && Boolean(await currentConflict(getLocalDb(), bookId)),
     onHistory: (event) => {
       const history = getLibraryHistoryStore();
       if (event.type === 'play') {

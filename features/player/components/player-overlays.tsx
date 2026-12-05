@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
+import { ConflictDialog } from '@/features/sync/components/conflict-dialog';
 import { getPlayer, usePlayerSelector } from '../player';
 import { useNowPlayingOpen } from '../ui/player-ui';
 import { shortcutFor } from '../ui/shortcuts';
@@ -57,8 +58,13 @@ export function PlayerOverlays() {
   return (
     <>
       <NowPlaying />
-      {/* While the full-screen player is open it renders the sheets itself, nested. */}
-      {nowPlayingOpen ? null : <PlayerSheets />}
+      {/* While the full-screen player is open it renders these itself, nested. */}
+      {nowPlayingOpen ? null : (
+        <>
+          <PlayerSheets />
+          <ConflictDialog />
+        </>
+      )}
     </>
   );
 }
