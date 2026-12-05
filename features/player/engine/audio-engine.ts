@@ -97,6 +97,14 @@ export interface AudioEngineOptions {
   onPlaybackStart?: () => void;
   /** Told when a book starts, resumes or finishes; a failure here never stops playback. */
   onHistory?: (event: HistoryEvent) => void;
+  /**
+   * Asked on Play before a book starts or resumes (sync: pull first, then maybe a prompt).
+   * `null` plays at once, inside the same call. `'hold'` leaves the book as it is: whoever
+   * answered takes over and calls `playPlace` later.
+   */
+  beforePlay?: (book: PlayerBook) => Promise<'go' | 'hold'> | null;
+  /** Whether the listener still has to choose between two places of this book. */
+  isHeld?: (bookId: string) => Promise<boolean>;
 }
 
 export const SAVE_INTERVAL_MS = 5000;
@@ -144,14 +152,22 @@ export class AudioEngine {
   /** The loaded book whose saved place was cleared; it is not saved again until it plays. */
   private clearedFor: string | null = null;
   /**
-   * A newer stored place for the loaded book (sync, another tab). The player is not moved;
-   * the cache takes it over when the listener leaves the book without having played on.
+   * A newer stored place for the loaded book (sync, another tab). A playing book is never
+   * moved; the player takes the place over on the next Play, and the cache when the listener
+   * leaves the book without having played on.
    */
   private newer: ProgressRecord | null = null;
   private ready: Promise<void> | null = null;
   private progressVersion = 0;
   /** Counts resets, so a restore that was under way gives up. */
   private generation = 0;
+  /** The loaded book was restored on app open and has not been played or moved since. */
+  private untouched = false;
+  /** The Play that is waiting for `beforePlay`; `null` once answered or overruled. */
+  private waitingToPlay: { ticket: number; bookId: string } | null = null;
+  private playTicket = 0;
+  /** The audio element has been asked to play at least once. */
+  private hasPlayed = false;
   private sleepTicker: ReturnType<typeof setInterval> | null = null;
   /** When playback last paused; `undefined` while it plays or when unknown. */
   private pausedAt: number | undefined;
@@ -262,9 +278,26 @@ export class AudioEngine {
         changed = true;
       }
     }
-    if (!changed) return;
-    this.progressVersion++;
-    this.emit();
+    if (changed) {
+      this.progressVersion++;
+      this.emit();
+    }
+    await this.followWhileUntouched();
+  }
+
+  /**
+   * A restored book nobody has played yet moves to a newer place at once, unless the listener
+   * has to choose between the two (then Play asks).
+   */
+  private async followWhileUntouched(): Promise<void> {
+    const waiting = () =>
+      this.untouched &&
+      this.state.status === 'paused' &&
+      this.newer?.bookId === this.state.book?.id;
+    if (!waiting()) return;
+    const bookId = this.state.book!.id;
+    const held = (await this.options.isHeld?.(bookId).catch(() => true)) ?? false;
+    if (!held && waiting() && this.state.book?.id === bookId) this.takeNewer();
   }
 
   // ── Lifecycle ────────────────────────────────────────────────────────────────
@@ -318,6 +351,7 @@ export class AudioEngine {
           sleep: null,
         });
         this.pausedAt = pauseTimeOf(last);
+        this.untouched = true;
       });
     return this.ready;
   }
@@ -333,6 +367,8 @@ export class AudioEngine {
    */
   reset(): void {
     this.generation += 1;
+    this.cancelWaitingPlay();
+    this.untouched = false;
     this.clearSleep();
     this.switching = true;
     this.audio?.pause();
@@ -363,7 +399,17 @@ export class AudioEngine {
    * or from `position` when given (tapping a chapter).
    */
   start(book: PlayerBook, position?: number): void {
+    const playingIt = this.state.book?.id === book.id && wantsToPlay(this.state.status);
+    // A tapped chapter is already a choice, and a playing book is never moved.
+    if (position !== undefined || playingIt) this.startNow(book, position);
+    else this.afterAsking(book, () => this.startNow(book));
+  }
+
+  private startNow(book: PlayerBook, position?: number): void {
+    this.cancelWaitingPlay();
     if (this.state.book && this.state.book.id !== book.id) this.leaveBook();
+    else if (position === undefined && !wantsToPlay(this.state.status)) this.adoptNewer();
+    this.untouched = false;
     this.clearSleep();
 
     const saved = this.progress.get(book.id);
@@ -400,6 +446,20 @@ export class AudioEngine {
     if (!book) return;
     this.clearSleep();
 
+    if (status === 'paused' || status === 'finished') {
+      this.afterAsking(book, () => this.resume());
+    } else if (status === 'error') {
+      this.retry();
+    }
+  }
+
+  private resume(): void {
+    this.cancelWaitingPlay();
+    this.adoptNewer();
+    this.untouched = false;
+    const { status, book } = this.state;
+    if (!book) return;
+
     if (status === 'paused') {
       // Smart rewind: after a long pause, back up a little. Done while still paused, so it
       // is just a seek; a seek (the listener's own, too) forgets the pause time.
@@ -419,13 +479,105 @@ export class AudioEngine {
       this.dispatch('PLAY');
       this.setPosition(0);
       this.loadAt(0, true);
-    } else if (status === 'error') {
-      this.retry();
     }
+  }
+
+  /**
+   * The listener chose this place of a book (the sync conflict prompt). The player takes it;
+   * `play` also starts the book. A playing book is not moved.
+   */
+  playPlace(book: PlayerBook, record: ProgressRecord, play: boolean): void {
+    const loaded = this.state.book?.id === book.id;
+    if (loaded && wantsToPlay(this.state.status)) return;
+    this.cancelWaitingPlay();
+    if (loaded) {
+      this.moveTo(record);
+      if (play) this.resume();
+      return;
+    }
+    this.progress.set(book.id, record);
+    this.progressVersion++;
+    this.emit();
+    if (play) this.startNow(book);
+  }
+
+  private afterAsking(book: PlayerBook, go: () => void): void {
+    // Pressing Play again while the first press waits changes nothing.
+    if (this.waitingToPlay?.bookId === book.id) return;
+    const answer = this.options.beforePlay?.(book) ?? null;
+    if (!answer) {
+      go();
+      return;
+    }
+    this.unlockAudio();
+    const ticket = ++this.playTicket;
+    this.waitingToPlay = { ticket, bookId: book.id };
+    void answer
+      .catch(() => 'go' as const)
+      .then((verdict) => {
+        if (this.waitingToPlay?.ticket !== ticket) return;
+        this.waitingToPlay = null;
+        if (verdict === 'go') go();
+      });
+  }
+
+  private cancelWaitingPlay(): void {
+    this.waitingToPlay = null;
+  }
+
+  /**
+   * iOS only lets an element play if it was first used inside a tap, and the wait ends outside
+   * one. Loading it now, still inside the tap, is meant to count.
+   */
+  private unlockAudio(): void {
+    if (this.hasPlayed) return;
+    if (this.state.status === 'paused' && this.trackIndex === -1) {
+      this.loadAt(this.state.position, false);
+    } else if (!this.audio) this.ensureAudio().load();
+  }
+
+  private adoptNewer(): void {
+    const newer = this.newer;
+    const cached = newer && this.progress.get(newer.bookId);
+    if (!newer || !cached || newer.bookId !== this.state.book?.id) return;
+    if (newer.updatedAt > cached.updatedAt) this.takeNewer();
+  }
+
+  private takeNewer(): void {
+    if (this.newer) this.moveTo(this.newer);
+  }
+
+  /** Puts a stored place of the loaded, not playing book into the player. */
+  private moveTo(record: ProgressRecord): void {
+    const previous = this.progress.get(record.bookId);
+    this.newer = null;
+    this.progress.set(record.bookId, record);
+    this.progressVersion++;
+    const { status, duration, book } = this.state;
+    const samePosition =
+      previous?.position === record.position && previous.finished === record.finished;
+    if (!book || samePosition) {
+      this.emit();
+      return;
+    }
+    const position = resumePosition(record.position, duration);
+    this.trackIndex = -1;
+    this.pendingOffset = null;
+    this.restartFor = record.finished ? book.id : null;
+    this.finishReportedFor = null;
+    this.setState({
+      ...this.state,
+      status: status === 'finished' || status === 'error' ? 'paused' : status,
+      position,
+      chapterIndex: chapterIndexAt(book.chapters, position),
+      speed: normalizeSpeed(record.speed),
+    });
+    this.pausedAt = pauseTimeOf(record);
   }
 
   /** Pause, pressed by the listener (or another tab taking over). Cancels the sleep timer. */
   pause(): void {
+    this.cancelWaitingPlay();
     this.clearSleep();
     this.pausePlayback();
   }
@@ -454,6 +606,7 @@ export class AudioEngine {
     const { book, status } = this.state;
     if (!book || status === 'idle') return;
 
+    this.untouched = false;
     const target = skipTarget(bookTime, 0, this.state.duration);
     // Moving the position while paused is the listener's choice of where to resume.
     if (status === 'paused') this.pausedAt = undefined;
@@ -497,7 +650,9 @@ export class AudioEngine {
     const chapter = this.state.book?.chapters[index];
     if (!chapter) return;
     this.seek(chapter.start);
-    if (!wantsToPlay(this.state.status)) this.play();
+    if (wantsToPlay(this.state.status)) return;
+    this.clearSleep();
+    this.resume();
   }
 
   /**
@@ -529,6 +684,7 @@ export class AudioEngine {
 
   /** Unload the current book (it was removed, or the listener closed the player). */
   close(): void {
+    this.cancelWaitingPlay();
     if (this.state.status === 'idle') return;
     this.clearSleep();
     this.leaveBook();
@@ -622,6 +778,7 @@ export class AudioEngine {
     const audio = this.ensureAudio();
     audio.playbackRate = this.state.speed;
     this.options.onPlaybackStart?.();
+    this.hasPlayed = true;
     // Resuming with nothing buffered (e.g. the restored book's first Play): show it as
     // buffering right away, so the 15 s timeout covers it. HAVE_FUTURE_DATA is 3.
     if (this.state.status === 'playing' && audio.readyState < 3) this.dispatch('STALLED');
@@ -904,6 +1061,11 @@ export class AudioEngine {
     // alone, or sync would treat an old place as the latest one.
     const previous = this.progress.get(book.id);
     if (previous && samePlace(previous, record)) return Promise.resolve();
+    // With a newer place stored, an old position must not be written over it just because
+    // something else about it (the speed) changed while paused.
+    if (this.newer?.bookId === book.id && stopped && previous?.position === position) {
+      return Promise.resolve();
+    }
     this.newer = null;
     this.progress.set(book.id, record);
     this.progressVersion++;

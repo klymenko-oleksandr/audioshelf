@@ -12,8 +12,10 @@ import { createBrowserChannel } from '@/features/settings/channel';
 import { getSettingsStore } from '@/features/settings/use-settings';
 import { getLocalDb } from '@/lib/local-db/shared';
 import type { ChangedKind } from './apply';
+import { ConflictPrompt } from './conflict-prompt';
 import { SyncClient, type SyncAccount, type SyncPlayer } from './client';
-import { setTabOwner } from './tab-owner';
+import { setConflictPrompt } from './prompt-registry';
+import { getTabOwner, setTabOwner } from './tab-owner';
 import { deviceName } from './wire';
 
 export function syncAccount(store: AccountStore): SyncAccount {
@@ -65,6 +67,8 @@ function storesChanged() {
 /** Start syncing. Returns the function that stops it. */
 export function startSync(): () => void {
   const account = getAccountStore();
+  const changed = storesChanged();
+  let prompt: ConflictPrompt | null = null;
   const client = new SyncClient({
     db: getLocalDb(),
     fetch: (url, init) => window.fetch(url, init),
@@ -74,9 +78,26 @@ export function startSync(): () => void {
     account: syncAccount(account),
     player: syncPlayer(),
     deviceName: deviceName(navigator.userAgent),
-    onChanged: storesChanged(),
+    onChanged: async (kinds) => {
+      await changed(kinds);
+      await prompt?.recheck();
+    },
     setTabOwner,
   });
+
+  prompt = new ConflictPrompt({
+    db: getLocalDb(),
+    now: Date.now,
+    signedIn: () => getTabOwner() !== null,
+    online: () => navigator.onLine,
+    pull: () => client.pull(),
+    player: getPlayer(),
+    onResolved: announceLibraryChange,
+  });
+  setConflictPrompt(prompt);
+  // Another tab answered, or changed the library some other way.
+  const library = createBrowserChannel('audioshelf-library', 'audioshelf:library-ping');
+  const stopLibrary = library.subscribe(() => void prompt?.recheck());
 
   const onVisibility = () => {
     if (document.visibilityState === 'hidden') {
@@ -98,6 +119,9 @@ export function startSync(): () => void {
     window.removeEventListener('focus', onFocus);
     window.removeEventListener('online', onOnline);
     stopSignOut();
+    stopLibrary();
+    library.close();
+    setConflictPrompt(null);
     client.dispose();
   };
 }

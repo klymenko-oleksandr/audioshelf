@@ -20,6 +20,14 @@ import {
   SyncClient,
   type SyncAccountState,
 } from './client';
+import {
+  conflictKey,
+  currentConflict,
+  devicesKey,
+  placeKey,
+  readDevices,
+  resolveConflict,
+} from './conflicts';
 import { cursorKey } from './identity';
 import { OWNER_KEY } from './outbox';
 import { fakeSyncServer, SERVER_NOW, type FakeSyncServer } from './test-support';
@@ -51,6 +59,8 @@ function browser(server: FakeSyncServer, options: { skewMs?: number } = {}) {
   let chapterIndex = 0;
   const playerListeners = new Set<() => void>();
   let tabOwner: string | null = null;
+  /** This browser's own network, unlike `server.failures`, which hits whoever asks next. */
+  const network = { online: true };
   const player = {
     flush: vi.fn(async () => {}),
     refresh: vi.fn(async () => {}),
@@ -68,7 +78,8 @@ function browser(server: FakeSyncServer, options: { skewMs?: number } = {}) {
   const settingsRepo = createDexieSettingsRepo(db);
   const client = new SyncClient({
     db,
-    fetch: (url, init) => server.fetch(url, init),
+    fetch: (url, init) =>
+      network.online ? server.fetch(url, init) : Promise.reject(new TypeError('Failed to fetch')),
     beacon: (url, body) => {
       expect(url).toBe(PUSH_URL);
       beacons.push(JSON.parse(body) as PushBody);
@@ -95,6 +106,7 @@ function browser(server: FakeSyncServer, options: { skewMs?: number } = {}) {
   const self = {
     db,
     client,
+    network,
     player,
     changes,
     beacons,
@@ -691,6 +703,228 @@ describe('pull', () => {
     await laptop.client.pull();
     await laptop.settle();
     expect(await laptop.likes()).toEqual([BOOK]);
+  });
+});
+
+describe('two places for one book', () => {
+  /** Two signed-in browsers of one account, both having pushed `start` for the book. */
+  async function two(options: { skewMs?: number; start?: number } = {}) {
+    const s = server();
+    const phone = browser(s);
+    const laptop = browser(s, { skewMs: options.skewMs });
+    await phone.start();
+    await laptop.start();
+    await laptop.signIn(A);
+    await phone.signIn(A);
+    await laptop.progress.put(laptop.place(options.start ?? 100));
+    await laptop.advance(SOON_MS);
+    await phone.client.focused();
+    await phone.settle();
+    return { s, phone, laptop };
+  }
+  type Browser = ReturnType<typeof browser>;
+  const write = async (who: Browser, position: number) => {
+    await who.advance(60_000);
+    await who.progress.put(who.place(position));
+    await who.advance(SOON_MS);
+  };
+  const look = async (who: Browser) => {
+    await who.client.focused();
+    await who.settle();
+  };
+  const pending = (who: Browser) => currentConflict(who.db, BOOK);
+  const saved = async (who: Browser) => (await who.db.progress.get(BOOK))!.position;
+  const deviceId = async (who: Browser) => (await who.db.meta.get('deviceId'))!.value as string;
+
+  it('keeps the place a newer pulled one displaced, with the device that wrote it', async () => {
+    const { phone, laptop } = await two();
+    await write(phone, 900);
+    await look(laptop);
+    expect(await saved(laptop)).toBe(900);
+    expect(await pending(laptop)).toMatchObject({
+      bookId: BOOK,
+      local: { position: 100 },
+      other: { position: 900, deviceId: await deviceId(phone) },
+    });
+    expect(await readDevices(laptop.db)).toContainEqual({
+      id: await deviceId(phone),
+      name: 'Chrome on macOS',
+    });
+  });
+
+  it('settles two minutes or less without keeping anything', async () => {
+    const { phone, laptop } = await two();
+    await write(phone, 220);
+    await look(laptop);
+    expect(await saved(laptop)).toBe(220);
+    expect(await pending(laptop)).toBeUndefined();
+  });
+
+  it('does not take a place for another device on the first sign-in', async () => {
+    const s = server();
+    const phone = browser(s);
+    const laptop = browser(s);
+    await phone.start();
+    await laptop.start();
+    await phone.signIn(A);
+    await write(phone, 900);
+    await laptop.signIn(A);
+    expect(await saved(laptop)).toBe(900);
+    expect(await pending(laptop)).toBeUndefined();
+  });
+
+  it('pulls before pushing, so a device coming back offline sees both', async () => {
+    const { phone, laptop } = await two();
+    laptop.network.online = false;
+    await write(laptop, 400);
+    await write(phone, 2000);
+    laptop.network.online = true;
+    await laptop.client.reconnected();
+    await laptop.settle();
+    expect(await pending(laptop)).toMatchObject({
+      local: { position: 400 },
+      other: { position: 2000 },
+    });
+    expect(await saved(laptop)).toBe(2000);
+    expect(await laptop.outbox()).toEqual([]);
+  });
+
+  it('asks about an offline place newer than the other one, and keeps it in the tables', async () => {
+    const { phone, laptop } = await two();
+    await write(phone, 2000);
+    laptop.network.online = false;
+    await write(laptop, 400);
+    laptop.network.online = true;
+    await laptop.client.reconnected();
+    await laptop.settle();
+    expect(await saved(laptop)).toBe(400);
+    expect(await pending(laptop)).toMatchObject({ other: { position: 2000 } });
+  });
+
+  it('does not push a waiting place when the pull gets no answer', async () => {
+    const { s, laptop } = await two();
+    laptop.network.online = false;
+    await write(laptop, 400);
+    s.pushes.length = 0;
+    await laptop.client.reconnected();
+    await laptop.settle();
+    expect(s.pushes).toEqual([]);
+    laptop.network.online = true;
+    await laptop.advance(RETRY_FIRST_MS);
+    expect(s.pushes).toHaveLength(1);
+  });
+
+  it('still asks when the late place left before the pull', async () => {
+    const { phone, laptop } = await two();
+    laptop.network.online = false;
+    await write(laptop, 400);
+    await write(phone, 2000);
+    laptop.network.online = true;
+    await laptop.client.flush();
+    await look(laptop);
+    expect(await pending(laptop)).toMatchObject({
+      local: { position: 400 },
+      other: { position: 2000 },
+    });
+  });
+
+  it('follows the other device while the choice waits, keeping the displaced place', async () => {
+    const { phone, laptop } = await two();
+    await write(phone, 900);
+    await look(laptop);
+    await write(phone, 1500);
+    await look(laptop);
+    expect(await pending(laptop)).toMatchObject({
+      local: { position: 100 },
+      other: { position: 1500 },
+    });
+  });
+
+  it('drops the pair when a newer write needs no question', async () => {
+    const { phone, laptop } = await two();
+    await write(phone, 900);
+    await look(laptop);
+    await write(phone, 150);
+    await look(laptop);
+    expect(await pending(laptop)).toBeUndefined();
+    expect(await saved(laptop)).toBe(150);
+  });
+
+  it('drops the pair when the book gets a new place here, not when it is only saved again', async () => {
+    const { phone, laptop } = await two();
+    await write(phone, 900);
+    await look(laptop);
+    await laptop.progress.put(laptop.place(900, { speed: 1.5 }));
+    expect(await pending(laptop)).toBeDefined();
+    await laptop.progress.put(laptop.place(905));
+    expect(await pending(laptop)).toBeUndefined();
+  });
+
+  it('drops the pair when the progress is removed here', async () => {
+    const { phone, laptop } = await two();
+    await write(phone, 900);
+    await look(laptop);
+    await laptop.progress.remove(BOOK);
+    expect(await pending(laptop)).toBeUndefined();
+  });
+
+  for (const [side, position] of [
+    ['local', 100],
+    ['other', 900],
+  ] as const) {
+    it(`pushes the chosen ${side} place with a fresh time and does not ask about the pair again`, async () => {
+      const { s, phone, laptop } = await two();
+      await write(phone, 900);
+      await look(laptop);
+      const shown = (await pending(laptop))!;
+      await laptop.advance(5000);
+      const record = await resolveConflict(laptop.db, shown, side, Date.now());
+      await laptop.advance(SOON_MS);
+      expect(record).toMatchObject({ position, updatedAt: Date.now() - SOON_MS });
+      expect(s.state(A).progress.get(BOOK)).toMatchObject({
+        position,
+        deviceId: await deviceId(laptop),
+      });
+      expect(s.state(A).progress.get(BOOK)!.updatedAt).toBeGreaterThan(shown.other.updatedAt);
+      await look(laptop);
+      expect(await pending(laptop)).toBeUndefined();
+      expect(await saved(laptop)).toBe(position);
+      expect(await resolveConflict(laptop.db, shown, 'local', Date.now())).toBeNull();
+    });
+  }
+
+  it('leaves the other device quiet after a jump', async () => {
+    const { phone, laptop } = await two();
+    await write(phone, 900);
+    await look(laptop);
+    await laptop.advance(5000);
+    await resolveConflict(laptop.db, (await pending(laptop))!, 'other', Date.now());
+    await laptop.advance(SOON_MS);
+    await look(phone);
+    expect(await pending(phone)).toBeUndefined();
+    expect(await saved(phone)).toBe(900);
+  });
+
+  it('wins over a clock running ahead on the other device', async () => {
+    const { phone, laptop } = await two({ skewMs: -3_600_000 });
+    await write(phone, 900);
+    await look(laptop);
+    const shown = (await pending(laptop))!;
+    const record = await resolveConflict(laptop.db, shown, 'local', Date.now() - 7_200_000);
+    expect(record!.updatedAt).toBeGreaterThan(shown.other.updatedAt);
+  });
+
+  it('forgets everything about the account at sign-out', async () => {
+    const { phone, laptop } = await two();
+    await write(phone, 900);
+    await look(laptop);
+    for (const key of [conflictKey(A, BOOK), placeKey(A, BOOK), devicesKey(A)]) {
+      expect(await laptop.db.meta.get(key)).toBeDefined();
+    }
+    await laptop.signOut();
+    for (const key of [conflictKey(A, BOOK), placeKey(A, BOOK), devicesKey(A)]) {
+      expect(await laptop.db.meta.get(key)).toBeUndefined();
+    }
   });
 });
 

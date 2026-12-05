@@ -33,9 +33,14 @@ function makeBook(id: string, durations: number[], ongoing = false): PlayerBook 
 const book = makeBook('a', [600, 1200, 300]);
 const other = makeBook('b', [5000]);
 const NOW = 1_800_000_000_000;
+type AudioEngineOptions = ConstructorParameters<typeof AudioEngine>[0];
 type AudioEngineOptionsResolve = ConstructorParameters<typeof AudioEngine>[0]['resolveBook'];
 
-function setup(saved: ProgressRecord[] = [], playback: Partial<PlaybackSettings> = {}) {
+function setup(
+  saved: ProgressRecord[] = [],
+  playback: Partial<PlaybackSettings> = {},
+  sync: Pick<AudioEngineOptions, 'beforePlay' | 'isHeld'> = {},
+) {
   const settings: PlaybackSettings = { ...DEFAULT_PLAYBACK, ...playback };
   const audio = new FakeAudio();
   const store = createMemoryProgressStore(saved);
@@ -50,6 +55,7 @@ function setup(saved: ProgressRecord[] = [], playback: Partial<PlaybackSettings>
     onPlaybackStart,
     onHistory,
     settings: () => settings,
+    ...sync,
   });
   return {
     settings,
@@ -1489,10 +1495,14 @@ describe('what sync needs from the engine (6c)', () => {
   });
 
   describe('a newer stored place for the loaded book', () => {
+    /** Played here and paused, so the player stays where the listener left it. */
     async function pulled() {
-      const world = setup([record('a', 700)]);
+      const world = setup([record('a', 700)], { autoRewind: false });
       await world.engine.init();
-      await world.store.put(record('a', 1500, { updatedAt: NOW - 1000 }));
+      world.engine.play();
+      world.audio.becomeReady();
+      world.engine.pause();
+      await world.store.put(record('a', 1500, { updatedAt: NOW + 1000 }));
       await world.engine.refreshProgress();
       return world;
     }
@@ -1501,6 +1511,20 @@ describe('what sync needs from the engine (6c)', () => {
       const { engine, position, saved } = await pulled();
       expect(position()).toBe(700);
       await engine.flush();
+      expect(saved()!.position).toBe(1500);
+    });
+
+    it('is where the next Play starts', async () => {
+      const { engine, position, audio } = await pulled();
+      engine.play();
+      expect(position()).toBe(1500);
+      audio.becomeReady();
+      expect(audio.currentTime).toBe(900);
+    });
+
+    it('is not overwritten by a change of speed', async () => {
+      const { engine, saved } = await pulled();
+      engine.setSpeed(1.5);
       expect(saved()!.position).toBe(1500);
     });
 
@@ -1550,5 +1574,128 @@ describe('what sync needs from the engine (6c)', () => {
     await ready;
     expect(status()).toBe('idle');
     expect(engine.getAllProgress()).toEqual([]);
+  });
+});
+
+describe('a restored book and sync (6d-1)', () => {
+  const newer = record('a', 1500, { updatedAt: NOW - 1000 });
+  const restored = async (sync: Pick<AudioEngineOptions, 'beforePlay' | 'isHeld'> = {}) => {
+    const world = setup([record('a', 700)], { autoRewind: false }, sync);
+    await world.engine.init();
+    return world;
+  };
+  const arrive = async (world: Awaited<ReturnType<typeof restored>>) => {
+    await world.store.put(newer);
+    await world.engine.refreshProgress();
+  };
+
+  it('moves to a newer place before it has been played', async () => {
+    const t = await restored();
+    await arrive(t);
+    expect(t.position()).toBe(1500);
+    expect(t.status()).toBe('paused');
+    t.engine.play();
+    t.audio.becomeReady();
+    expect(t.audio.src).toBe('https://media.test/a/2.mp3');
+    expect(t.audio.currentTime).toBe(900);
+  });
+
+  it('stays put while the listener has a choice to make', async () => {
+    const t = await restored({ isHeld: async () => true });
+    await arrive(t);
+    expect(t.position()).toBe(700);
+    await t.engine.flush();
+    expect(t.saved()!.position).toBe(1500);
+  });
+
+  it('never moves while playing', async () => {
+    const t = await restored();
+    t.engine.play();
+    t.audio.becomeReady();
+    await arrive(t);
+    expect(t.position()).toBe(700);
+  });
+
+  /** A `beforePlay` the test answers by hand. */
+  function gate() {
+    let answer!: (verdict: 'go' | 'hold') => void;
+    const beforePlay = vi.fn(
+      () => new Promise<'go' | 'hold'>((resolve) => void (answer = resolve)),
+    );
+    const reply = async (verdict: 'go' | 'hold') => {
+      answer(verdict);
+      await vi.advanceTimersByTimeAsync(0);
+    };
+    return { beforePlay, reply };
+  }
+
+  it('waits for the answer, then plays from what arrived meanwhile', async () => {
+    const g = gate();
+    const t = await restored({ beforePlay: g.beforePlay, isHeld: async () => true });
+    t.engine.play();
+    // The element is touched inside the tap, silently.
+    expect(t.audio.loads).toHaveLength(1);
+    expect(t.audio.playCalls).toBe(0);
+    t.engine.play();
+    expect(g.beforePlay).toHaveBeenCalledTimes(1);
+    await arrive(t);
+    await g.reply('go');
+    expect(t.position()).toBe(1500);
+    expect(t.audio.playCalls).toBe(1);
+  });
+
+  it('does not play or save when the answer is to hold', async () => {
+    const g = gate();
+    const t = await restored({ beforePlay: g.beforePlay });
+    const put = vi.spyOn(t.store, 'put');
+    t.engine.play();
+    await g.reply('hold');
+    expect(t.status()).toBe('paused');
+    expect(t.audio.playCalls).toBe(0);
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it('forgets a waiting Play that was paused or overtaken', async () => {
+    const g = gate();
+    const t = await restored({ beforePlay: g.beforePlay });
+    t.engine.play();
+    t.engine.pause();
+    await g.reply('go');
+    expect(t.audio.playCalls).toBe(0);
+
+    t.engine.play();
+    t.engine.start(other, 10);
+    await g.reply('go');
+    expect(t.engine.getState().book?.id).toBe('b');
+    expect(t.audio.playCalls).toBe(1);
+  });
+
+  it('asks before starting another book, but not for a tapped chapter', async () => {
+    const g = gate();
+    const t = await restored({ beforePlay: g.beforePlay });
+    t.engine.start(other);
+    expect(t.engine.getState().book?.id).toBe('a');
+    await g.reply('go');
+    expect(t.engine.getState().book?.id).toBe('b');
+
+    t.engine.start(book, 600);
+    t.engine.pause();
+    t.engine.playChapter(2);
+    expect(g.beforePlay).toHaveBeenCalledTimes(1);
+    expect(t.position()).toBe(1800);
+  });
+
+  it('takes the chosen place, and plays it only when asked to', async () => {
+    const t = await restored();
+    const chosen = record('a', 1500, { updatedAt: NOW });
+    t.engine.playPlace(book, chosen, false);
+    expect(t.position()).toBe(1500);
+    expect(t.audio.playCalls).toBe(0);
+    t.engine.playPlace(book, chosen, true);
+    expect(t.audio.playCalls).toBe(1);
+
+    t.engine.playPlace(other, record('b', 300, { duration: 5000, updatedAt: NOW }), true);
+    expect(t.engine.getState()).toMatchObject({ position: 300 });
+    expect(t.engine.getState().book?.id).toBe('b');
   });
 });
