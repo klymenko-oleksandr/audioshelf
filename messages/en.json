@@ -276,6 +276,12 @@
     "body": "Something went wrong on our side. Your library and listening progress are safe.",
     "retry": "Try again"
   },
+  "offline": {
+    "title": "You're offline",
+    "body": "This page isn't saved on this device. It will open once you're back online.",
+    "retry": "Try again",
+    "library": "Open Library"
+  },
   "bookCard": {
     "play": "Play {title}",
     "resume": "Resume {title}",
