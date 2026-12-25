@@ -2,13 +2,16 @@
 
 import {
   RiCheckLine,
+  RiDownload2Fill,
   RiDownload2Line,
+  RiErrorWarningLine,
   RiHeartFill,
   RiHeartLine,
   RiPauseFill,
   RiPlayFill,
   RiPlayListAddLine,
   RiShareForwardLine,
+  RiTimeLine,
 } from '@remixicon/react';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
@@ -16,7 +19,7 @@ import { useState, type ReactNode } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { toast } from '@/components/ui/toast';
+import { useBookDownload, useDownloadActions } from '@/features/downloads/use-downloads';
 import { useBookFlags } from '@/features/library/flags/use-library-flags';
 import { useDurationLabel } from '@/features/player/components/use-duration-label';
 import { chapterIndexAt, formatClock, isFinished } from '@/features/player/core';
@@ -42,8 +45,7 @@ const underlined = 'underline underline-offset-3';
  * stacks and centres when narrow; About is a tab when narrow and a side column when wide.
  *
  * It gets the page data (no tracks). Pressing Play or a chapter loads the tracks.
- * Like and Listen later are live (saved on this device); Download and Reviews are not built yet
- * and say so.
+ * Like, Listen later and Download are live (saved on this device); Reviews are not built yet.
  */
 export function BookDetail({ book, initialTab }: { book: BookDetailData; initialTab: BookTab }) {
   const t = useTranslations('book');
@@ -77,7 +79,26 @@ export function BookDetail({ book, initialTab }: { book: BookDetailData; initial
   const author = book.author?.name ?? '';
   const failed = { failed: t('playFailed') };
   const flags = useBookFlags(book.id);
-  const soon = () => toast({ title: t('comingSoon') });
+  const download = useBookDownload(book.id);
+  const downloads = useDownloadActions();
+  const onDownload = () => downloads.toggle(book, download.status);
+  const downloadLook = {
+    none: { Icon: RiDownload2Line, label: t('download'), short: t('offlineShort') },
+    done: { Icon: RiDownload2Fill, label: t('downloaded'), short: t('downloaded') },
+    failed: { Icon: RiErrorWarningLine, label: t('retryDownload'), short: t('retryShort') },
+    progress: {
+      Icon: download.status === 'downloading' ? RiDownload2Line : RiTimeLine,
+      label: t(download.status === 'downloading' ? 'downloading' : 'downloadWaiting', {
+        pct: download.pct,
+      }),
+      short: `${download.pct}%`,
+    },
+  }[
+    download.status === 'none' || download.status === 'done' || download.status === 'failed'
+      ? download.status
+      : 'progress'
+  ];
+  const hasDownload = download.status !== 'none' && download.status !== 'failed';
   const share = useShare();
   const onShare = () => share({ title: book.title, path: `/book/${book.slug}` });
 
@@ -230,9 +251,19 @@ export function BookDetail({ book, initialTab }: { book: BookDetailData; initial
                 )}
                 {flags.listenLater ? t('inListenLater') : t('listenLater')}
               </Button>
-              <Button variant="outline" size="lg" onClick={soon}>
-                <RiDownload2Line aria-hidden />
-                {t('download')}
+              <Button
+                variant="outline"
+                size="lg"
+                aria-pressed={hasDownload}
+                title={hasDownload ? t('removeDownload') : undefined}
+                onClick={onDownload}
+                className="tabular-nums"
+              >
+                <downloadLook.Icon
+                  aria-hidden
+                  className={download.status === 'done' ? 'text-brand' : undefined}
+                />
+                {downloadLook.label}
               </Button>
               <Button variant="ghost" size="icon-lg" aria-label={t('share')} onClick={onShare}>
                 <RiShareForwardLine aria-hidden />
@@ -256,14 +287,22 @@ export function BookDetail({ book, initialTab }: { book: BookDetailData; initial
                   onClick: flags.toggleListenLater,
                   pressed: flags.listenLater,
                 },
-                { key: 'offline', Icon: RiDownload2Line, label: t('offlineShort'), onClick: soon },
+                {
+                  key: 'offline',
+                  Icon: downloadLook.Icon,
+                  label: downloadLook.short,
+                  name: downloadLook.label,
+                  onClick: onDownload,
+                  pressed: hasDownload,
+                },
                 { key: 'share', Icon: RiShareForwardLine, label: t('share'), onClick: onShare },
-              ].map(({ key, Icon, label, onClick, pressed }) => (
+              ].map(({ key, Icon, label, name, onClick, pressed }) => (
                 <button
                   key={key}
                   type="button"
                   onClick={onClick}
                   aria-pressed={pressed}
+                  aria-label={name}
                   className="text-muted-foreground flex min-h-14 w-18 flex-col items-center gap-0.5 rounded-md py-1 text-[11px]"
                 >
                   <Icon

@@ -221,9 +221,6 @@
         "explore": "Explore books"
       }
     },
-    "downloads": {
-      "title": "Downloads"
-    },
     "settings": {
       "title": "Settings",
       "language": "Language"
@@ -302,7 +299,10 @@
     "goToAuthor": "Go to author",
     "share": "Share",
     "listened": "{pct}% listened · {duration}",
-    "ongoing": "Ongoing"
+    "ongoing": "Ongoing",
+    "downloadWaiting": "Waiting to download",
+    "downloadFailed": "Download failed",
+    "retryDownload": "Retry download"
   },
   "flags": {
     "likeAdded": "Added to Liked",
@@ -323,7 +323,6 @@
     "playAgain": "Play again",
     "pause": "Pause",
     "nowPlaying": "Now playing",
-    "comingSoon": "This isn't available yet. It's coming soon.",
     "playFailed": "Couldn't load this book. Check your connection and try again.",
     "resumeAt": "Resume · Ch. {number}, {time}",
     "readBy": "read by {name}",
@@ -350,7 +349,13 @@
     "language": {
       "uk": "Ukrainian",
       "en": "English"
-    }
+    },
+    "downloaded": "Downloaded",
+    "downloading": "Downloading · {pct}%",
+    "downloadWaiting": "Waiting · {pct}%",
+    "retryDownload": "Download failed · Retry",
+    "retryShort": "Retry",
+    "removeDownload": "Remove download"
   },
   "share": {
     "copied": "Link copied",
@@ -387,8 +392,8 @@
       "autoRemove": "Remove finished books after 7 days",
       "autoRemoveHint": "Free up space automatically.",
       "storage": "Storage used",
-      "storageHint": "Manage downloaded books.",
-      "manage": "Manage"
+      "manage": "Manage",
+      "wifiOnlyUnknown": "This browser doesn't tell Wi-Fi from mobile data."
     },
     "account": {
       "title": "Account",
@@ -431,5 +436,43 @@
       "keep": "Keep this device",
       "jump": "Jump to {device}"
     }
+  },
+  "downloads": {
+    "title": "Downloads",
+    "subtitle": "Listen without a connection. Books are stored on this device.",
+    "summary": "{count, plural, one {# book} other {# books}} · {size}",
+    "summaryEmpty": "Books you download play offline",
+    "onDevice": "On this device",
+    "free": "{size} free",
+    "settings": "Settings",
+    "note": "Downloads live in this browser. Clearing the site's data removes them.",
+    "keepOpen": "Keep the app open: books download only while it is on the screen or in an open tab.",
+    "emptyTitle": "Nothing downloaded yet",
+    "emptyBody": "Choose Download on a book's page or in its ⋯ menu, and it plays without a connection.",
+    "explore": "Explore books",
+    "status": {
+      "done": "Downloaded",
+      "failed": "Download failed",
+      "queued": "Waiting",
+      "waiting-network": "Waiting for a connection",
+      "waiting-wifi": "Waiting for Wi-Fi",
+      "downloading": "Downloading · {pct}%"
+    },
+    "retry": "Retry",
+    "retryLabel": "Retry downloading {title}",
+    "cancelLabel": "Cancel download of {title}",
+    "removeLabel": "Remove download of {title}",
+    "removed": "Removed download",
+    "frees": "Frees {size} on this device",
+    "undo": "Undo",
+    "ready": "{title} is ready offline",
+    "failedTitle": "Couldn't download {title}",
+    "failedNetwork": "Check your connection and try again.",
+    "noSpace": "Not enough space: needs {need}, {free} free",
+    "noSpaceShort": "Not enough space on this device",
+    "open": "Open Downloads",
+    "evictedTitle": "The browser cleared some downloads",
+    "evicted": "{count, plural, one {This book is} other {These books are}} not downloaded any more: {titles}",
+    "unavailable": "This browser doesn't let the app store books."
   }
 }

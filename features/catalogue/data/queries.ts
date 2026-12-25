@@ -344,7 +344,7 @@ export async function getPlayerBook(db: CatalogueDb, id: string): Promise<Player
     with: {
       author: { columns: { name: true } },
       tracks: {
-        columns: { id: true, r2Key: true, durationSeconds: true },
+        columns: { id: true, r2Key: true, durationSeconds: true, sizeBytes: true },
         where: eq(tracks.status, 'ready'),
         orderBy: [asc(tracks.position), asc(tracks.createdAt)],
       },
@@ -366,6 +366,7 @@ export async function getPlayerBook(db: CatalogueDb, id: string): Promise<Player
       id: track.id,
       url: publicUrl(track.r2Key, mediaBase()),
       duration: track.durationSeconds,
+      size: track.sizeBytes ?? undefined,
     })),
     chapters: row.chapters.map((chapter) => ({
       id: chapter.id,

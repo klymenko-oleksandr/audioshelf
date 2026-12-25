@@ -9,6 +9,7 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { BookGrid } from '@/features/catalogue/components/book-grid';
+import { DownloadsLink } from '@/features/downloads/components/downloads-link';
 import { useAllProgress } from '@/features/player/player';
 import { useDelayedLoading } from '@/hooks/use-delayed-loading';
 import { useLibraryFlags } from '../flags/use-library-flags';
@@ -135,6 +136,8 @@ export function LibraryView({ tab, sort }: { tab: LibraryTab; sort: LibrarySort 
         </h1>
         <p className="text-muted-foreground hidden text-[14px] md:block">{t('subtitle')}</p>
       </header>
+
+      <DownloadsLink />
 
       <div className="flex items-center justify-between gap-2">
         <Tabs

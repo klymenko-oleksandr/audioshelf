@@ -1,7 +1,33 @@
 # features/downloads
 
-Downloads and offline (PRD: Downloads and offline; ADR 2). Phase 7a built the service worker;
-the download flow (7b) and offline mode in the UI (7c) come next.
+Downloads and offline (PRD: Downloads and offline; ADR 2). Phase 7a built the service worker, 7b
+the downloads; offline mode in the UI (7c) comes next.
+
+## Downloads (`store/`, `client/`, `components/`)
+
+- `store/manager.ts` — `DownloadManager`: the queue, pauses, retries, removal with Undo and the
+  checks on app open. Framework-free; the browser comes in through `deps`.
+- `store/files.ts` — streams a file into `audio-v1`; an incomplete one is never stored.
+- `store/repo.ts` — the records, in a **database of their own** (`audioshelf-downloads`): they
+  belong to the device, survive sign-out, are never synced, and cannot put progress at risk.
+- `use-downloads.tsx` — hooks and toasts. `components/downloads-runner.tsx` keeps downloads going
+  while the app is open. `client/saved-player.ts` lets the player start a book without the server.
+
+Rules worth knowing:
+
+- One tab downloads at a time (Web Locks); the others follow through a channel.
+- Offline, or on mobile data with "Wi-Fi only" on, a download waits; it does not fail. Only
+  Chromium on phones tells mobile data from Wi-Fi, elsewhere the switch is disabled and says so.
+- Removing only marks the record. The files go when the toast closes, or on the next app open if
+  the tab closed first. A lock keeps other tabs away while the toast is open.
+- On app open a complete book with a missing file goes back to "Not downloaded", with a notice.
+  If the check itself fails, nothing is deleted.
+- Ongoing books: new parts are downloaded on app open.
+- The two download settings are per device, not part of the synced Settings.
+
+Not in the PRD, so not built although the boards show them: a 5 GB limit, audio quality and
+"download next in series". Covers are not saved: offline, books without a cached cover show the
+generated one.
 
 ## Service worker (`worker/`)
 

@@ -6,8 +6,9 @@ import { MAX_SPEED, MIN_SPEED, normalizeSpeed } from '@/features/player/core/rul
  * the way in and on the way out, so a bad row (an older or newer app version, a hand-edited
  * database) can never break the player: it just falls back to the default.
  *
- * Language is not here — it stays the existing cookie (ADR 6). Downloads settings (Wi-Fi
- * only, auto-remove) get their keys in Phase 7, when their meaning is decided.
+ * Language is not here — it stays the existing cookie (ADR 6). Neither are the download choices
+ * (Wi-Fi only, auto-remove): these settings are synced, and what is downloaded, and when it is
+ * removed, belongs to one device (`features/downloads`).
  */
 
 export const THEMES = ['system', 'light', 'dark'] as const;
