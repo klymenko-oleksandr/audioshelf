@@ -411,5 +411,18 @@
       "failed": "We couldn't sign you in. Please try again.",
       "unavailable": "Sign-in isn't available right now. You can keep listening as a guest."
     }
+  },
+  "sync": {
+    "conflict": {
+      "title": "Two places in this book",
+      "titleFurther": "You got further on {device}",
+      "body": "“{book}” has two different positions. Pick where to continue.",
+      "thisDevice": "This device",
+      "anotherDevice": "another device",
+      "furthest": "Furthest",
+      "finished": "Finished",
+      "keep": "Keep this device",
+      "jump": "Jump to {device}"
+    }
   }
 }

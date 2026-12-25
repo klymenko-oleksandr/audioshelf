@@ -11,6 +11,7 @@ import {
   readOwner,
   trackedTables,
 } from '@/features/sync/client/outbox';
+import { clearConflict, readConflict } from '@/features/sync/client/conflicts';
 
 export { LocalDb };
 
@@ -36,7 +37,18 @@ export function createDexieProgressStore(
     return shown !== null && (await readOwner(db)) !== shown;
   };
 
+  /** A new place (or none) written here makes a pending choice between two older ones stale. */
+  const dropStaleConflict = async (record: ProgressRecord) => {
+    const owner = await readOwner(db);
+    if (!owner || !(await readConflict(db, owner, record.bookId))) return;
+    const saved = await db.progress.get(record.bookId);
+    if (record.deletedAt !== undefined || saved?.position !== record.position) {
+      await clearConflict(db, owner, record.bookId);
+    }
+  };
+
   const write = async (record: ProgressRecord) => {
+    await dropStaleConflict(record);
     await db.progress.put(record);
     await queueChange(db, progressChange(record));
   };
