@@ -32,6 +32,9 @@ export default defineConfig({
   use: {
     baseURL,
     storageState: WELCOME_SEEN,
+    // page.route() does not see requests that pass through a service worker. Only
+    // e2e/offline.spec.ts, which is about the worker, lets it run.
+    serviceWorkers: 'block',
     trace: 'on-first-retry',
     // PW_CHANNEL=chrome uses the locally installed Chrome instead of the bundled Chromium.
     channel: process.env.PW_CHANNEL || undefined,

@@ -5,6 +5,8 @@ const withNextIntl = createNextIntlPlugin('./i18n/request.ts');
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  // Used while building the service worker (app/serwist); it loads its own binary.
+  serverExternalPackages: ['esbuild', 'esbuild-wasm'],
   poweredByHeader: false,
   // The generated cover PNGs read their fonts from disk; make sure they ship with the routes.
   outputFileTracingIncludes: {
