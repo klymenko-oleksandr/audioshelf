@@ -23,6 +23,8 @@ import {
   type SettingState,
 } from '../merge';
 import type { Changes } from '../data';
+import { isConflict } from '../conflict';
+import { clearConflict, devicesKey, readConflict, readPushedAt, saveConflict } from './conflicts';
 import {
   flagOutboxKey,
   historyOutboxKey,
@@ -32,7 +34,7 @@ import {
 } from './outbox';
 import { cursorKey } from './identity';
 
-export type PullResponse = Omit<Changes, 'devices'>;
+export type PullResponse = Omit<Changes, 'devices'> & { devices?: Changes['devices'] };
 
 export type ChangedKind = 'progress' | 'flags' | 'history' | 'settings';
 
@@ -105,6 +107,34 @@ export function applyPage(
         return merge(local, incoming);
       }
 
+      /** Keeps both places when the listener has to choose between them (PRD: Conflict prompt). */
+      async function noteConflict(record: ProgressRecord | undefined, incoming: ProgressState) {
+        const pending = await readConflict(db, owner, incoming.bookId);
+        // While a choice is pending, "this device's place" is the one that was displaced.
+        const mine = pending?.local ?? record;
+        const waiting = await db.outbox.get([owner, progressKey(incoming.bookId)]);
+        const ask = isConflict({
+          deviceId,
+          local: mine,
+          incoming,
+          pushedAt: await readPushedAt(db, owner, incoming.bookId),
+          waiting: Boolean(pending) || Boolean(waiting),
+        });
+        if (ask && mine) {
+          const { position, duration, speed, finished, updatedAt } = incoming;
+          await saveConflict(db, owner, {
+            bookId: incoming.bookId,
+            local: mine,
+            other: { position, duration, speed, finished, updatedAt, deviceId: incoming.deviceId },
+          });
+          changed.add('progress');
+        } else if (pending && incoming.updatedAt > pending.other.updatedAt) {
+          // A newer write that needs no question makes the old pair stale.
+          await clearConflict(db, owner, incoming.bookId);
+          changed.add('progress');
+        }
+      }
+
       for (const row of page.progress) {
         const record = await db.progress.get(row.bookId);
         const local: ProgressState | undefined = record && {
@@ -125,6 +155,10 @@ export function applyPage(
           updatedAt: here(row.updatedAt),
           deviceId: row.deviceId,
         };
+        // Compared before the merge, which keeps only the winner.
+        if (!cursor.initial && incoming.deviceId !== deviceId) {
+          await noteConflict(record, incoming);
+        }
         const next = await decide(local, incoming, progressKey(row.bookId), (a, b) =>
           mergeProgress(a, b, { merge: false }),
         );
@@ -233,6 +267,10 @@ export function applyPage(
 
       const value: CursorValue = { since: page.cursor, initial: cursor.initial && page.hasMore };
       await db.meta.put({ key: cursorKey(owner), value });
+      if (page.devices) {
+        const devices = page.devices.map(({ id, name }) => ({ id, name }));
+        await db.meta.put({ key: devicesKey(owner), value: devices });
+      }
       return changed;
     },
   );

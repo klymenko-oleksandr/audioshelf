@@ -1,7 +1,7 @@
 # features/sync
 
-Local-first store, outbox, push/pull, merge rules, conflict prompt (Phase 6). The server (6b)
-and the client (6c) are here; the conflict prompt and device names are 6d.
+Local-first store, outbox, push/pull, merge rules, conflict prompt (Phase 6). The server (6b),
+the client (6c) and the conflict prompt with device names (6d-1) are here.
 
 ## Server
 
@@ -48,6 +48,29 @@ idempotent and clients apply rows idempotently, so a client may keep an overlap.
   History and settings, with the cursor. Unsent rows stay in the outbox under their account.
 - **An unreadable session** (offline with an expired token) is "unknown", not signed out:
   nothing is removed.
-- **The loaded book** is never moved by a pull. A newer stored place is taken over when the
-  listener leaves the book without playing on. If they press Play instead, what they play wins
-  (6d's conflict prompt is the place to ask).
+- **The loaded book** is never moved while it plays. A restored book nobody has played yet moves
+  to a newer stored place at once, unless a choice is pending. Otherwise a newer place is taken
+  over on the next Play, or when the listener leaves the book.
+- **Order:** with a position waiting in the outbox, `sync()` pulls before it pushes, so the other
+  place is seen before it is written over. The first-sign-in merge and the first pull of an
+  account keep the old order (push first). A pull that gets no answer postpones the push.
+
+## Conflict prompt (6d-1)
+
+| File                             | What                                                                  |
+| -------------------------------- | --------------------------------------------------------------------- |
+| `conflict.ts`                    | The rule, pure: when two places of a book need the listener.          |
+| `client/conflicts.ts`            | The pending pair, last push per book and device names; the choice.    |
+| `client/conflict-prompt.ts`      | On Play: one pull (1.5 s at most), then ask or go. Framework-free.    |
+| `client/prompt-registry.ts`      | Where the player and the dialog find the prompt of this tab.          |
+| `components/conflict-dialog.tsx` | Dialog from 768 px, bottom sheet below (boards: SyncConflict, MSync). |
+
+- **Asked when** the places differ by more than 120 s, the other one came from another device and
+  was written after the last place of that book this device pushed (or one is still waiting).
+- **`meta` rows**, per account: `syncConflict:<account>:<book>`, `syncPlace:<account>:<book>`,
+  `syncDevices:<account>`. All leave at sign-out. No Dexie version change.
+- **A pending pair is dropped** after a choice, when a newer pulled write needs no question, or
+  when the book gets a new place here.
+- **The choice** is saved and pushed with a fresh time. Closing the prompt keeps this device's
+  place without starting playback.
+- **Not asked:** for a tapped chapter or a seek (already a choice), or at first sign-in.

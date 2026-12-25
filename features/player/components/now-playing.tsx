@@ -46,6 +46,7 @@ import { useBookFlags } from '@/features/library/flags/use-library-flags';
 import { useSettings } from '@/features/settings/use-settings';
 import { getPlayer, usePlayerState } from '../player';
 import { closeNowPlaying, openSheet, useNowPlayingOpen } from '../ui/player-ui';
+import { ConflictDialog } from '@/features/sync/components/conflict-dialog';
 import { PlayerSheets } from './player-sheets';
 import { Scrubber } from './scrubber';
 import { SkipIcon } from './skip-icon';
@@ -417,6 +418,7 @@ export function NowPlaying() {
 
             {/* Nested here, so Esc and focus belong to the sheet on top. */}
             <PlayerSheets />
+            <ConflictDialog />
           </>
         ) : null}
       </SheetContent>

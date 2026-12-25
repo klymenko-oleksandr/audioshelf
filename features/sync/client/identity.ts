@@ -3,6 +3,7 @@
  * account's. The outbox and the pull cursor are kept per account.
  */
 import type { LocalDb } from '@/lib/local-db/db';
+import { forgetConflicts } from './conflicts';
 import {
   flagChange,
   historyChange,
@@ -64,5 +65,6 @@ export function release(db: LocalDb): Promise<void> {
     if (!owner) return;
     await Promise.all(dataTables(db).map((table) => table.clear()));
     await db.meta.bulkDelete([OWNER_KEY, cursorKey(owner)]);
+    await forgetConflicts(db, owner);
   });
 }
