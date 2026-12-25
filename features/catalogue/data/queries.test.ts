@@ -317,3 +317,27 @@ describe('getPlayerBook', () => {
     expect(await getPlayerBook(t.db, "'; drop table books; --")).toBeNull();
   });
 });
+
+describe('plays on list pages', () => {
+  it('adds up all days; a book nobody played has 0', async () => {
+    await t.db.insert(schema.bookPlays).values([
+      { bookId: ids.older!, day: '2026-12-01', plays: 2 },
+      { bookId: ids.older!, day: '2026-12-02', plays: 3 },
+      { bookId: ids.poem!, day: '2026-12-02', plays: 1 },
+    ]);
+    const counts = (books: { slug: string; plays: number }[] | undefined) =>
+      Object.fromEntries((books ?? []).map((book) => [book.slug, book.plays]));
+
+    expect(counts(await listAllBooks(t.db))).toEqual({
+      newer: 0,
+      older: 5,
+      'no-author': 0,
+      poem: 1,
+    });
+    expect(counts((await getCategoryBySlug(t.db, 'poetry'))?.books)).toEqual({ poem: 1 });
+    expect(counts((await getAuthorBySlug(t.db, 'herman-hesse'))?.books)).toMatchObject({
+      newer: 0,
+      older: 5,
+    });
+  });
+});

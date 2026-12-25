@@ -17,6 +17,7 @@ export type {
   CategoryRef,
   CategoryRow,
   ContinueBook,
+  ListedBook,
   NarratorCount,
   PersonRef,
   SearchBook,

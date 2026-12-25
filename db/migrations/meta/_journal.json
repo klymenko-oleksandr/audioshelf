@@ -50,6 +50,13 @@
       "when": 1795513645669,
       "tag": "0006_sync_tables",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798161111543,
+      "tag": "0007_play_counts",
+      "breakpoints": true
     }
   ]
 }
