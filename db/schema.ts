@@ -3,6 +3,7 @@
  *
  * Phase 3: the catalogue (books, tracks, chapters, authors, narrators, categories, moods).
  * Phase 6b: the sync tables (`sync_*`), one set of rows per listener (ADR 4).
+ * Phase 6d: play counts (`book_plays`, `book_play_limits`), not tied to a listener.
  *
  * Rules that hold for every table here:
  * - Only the Next.js server reads and writes them (ADR 4). Supabase also exposes `public`
@@ -16,6 +17,7 @@ import {
   bigint,
   boolean,
   check,
+  date,
   doublePrecision,
   index,
   integer,
@@ -392,5 +394,47 @@ export const syncSettings = pgTable(
   (t) => [
     primaryKey({ columns: [t.userId, t.key] }),
     index('sync_settings_user_seq').on(t.userId, t.seq),
+  ],
+).enableRLS();
+
+// ── Play counts (Phase 6d) ─────────────────────────────────────────────────────
+//
+// Who listened is never stored, only how many plays a book had on a day. Days are UTC. The
+// rules (what counts as a play, the limits) live in `features/plays`.
+
+/** Plays per book and day; "Most popular" sorts by the sum. */
+export const bookPlays = pgTable(
+  'book_plays',
+  {
+    bookId: uuid()
+      .notNull()
+      .references(() => books.id, { onDelete: 'cascade' }),
+    day: date({ mode: 'string' }).notNull(),
+    plays: integer().notNull().default(0),
+  },
+  (t) => [
+    primaryKey({ columns: [t.bookId, t.day] }),
+    check('book_plays_plays_check', sql`${t.plays} >= 0`),
+  ],
+).enableRLS();
+
+/**
+ * Abuse limit: how many plays of a book one network address has had counted today. The address
+ * is stored only as a keyed hash that changes every day, and rows of past days are deleted.
+ */
+export const bookPlayLimits = pgTable(
+  'book_play_limits',
+  {
+    day: date({ mode: 'string' }).notNull(),
+    addressKey: text().notNull(),
+    bookId: uuid()
+      .notNull()
+      .references(() => books.id, { onDelete: 'cascade' }),
+    plays: integer().notNull().default(0),
+  },
+  (t) => [
+    // The day comes first, so clearing past days uses this index.
+    primaryKey({ columns: [t.day, t.addressKey, t.bookId] }),
+    check('book_play_limits_plays_check', sql`${t.plays} >= 0`),
   ],
 ).enableRLS();
