@@ -100,14 +100,18 @@ export interface AudioEngineOptions {
   /**
    * Asked on Play before a book starts or resumes (sync: pull first, then maybe a prompt).
    * `null` plays at once, inside the same call. `'hold'` leaves the book as it is: whoever
-   * answered takes over and calls `playPlace` later.
+   * answered takes over and calls `playPlace` later. `stillWanted` turns false when the
+   * listener paused or started something else while the answer was on its way.
    */
-  beforePlay?: (book: PlayerBook) => Promise<'go' | 'hold'> | null;
+  beforePlay?: (book: PlayerBook, stillWanted: () => boolean) => Promise<'go' | 'hold'> | null;
   /** Whether the listener still has to choose between two places of this book. */
   isHeld?: (bookId: string) => Promise<boolean>;
 }
 
 export const SAVE_INTERVAL_MS = 5000;
+
+/** A paused element may land this far (seconds) from the time it was asked for. */
+const PAUSED_DRIFT_S = 0.05;
 /** How far dismissing a card (or Undo) moves a saved place's time on, at most. */
 export const DISMISS_STEP_MS = 60_000;
 /** How often the sleep timer is checked; fine enough for a smooth 10 s fade. */
@@ -446,11 +450,8 @@ export class AudioEngine {
     if (!book) return;
     this.clearSleep();
 
-    if (status === 'paused' || status === 'finished') {
-      this.afterAsking(book, () => this.resume());
-    } else if (status === 'error') {
-      this.retry();
-    }
+    // After an error, too: another device may have moved on since.
+    if (!wantsToPlay(status)) this.afterAsking(book, () => this.resume());
   }
 
   private resume(): void {
@@ -479,6 +480,9 @@ export class AudioEngine {
       this.dispatch('PLAY');
       this.setPosition(0);
       this.loadAt(0, true);
+    } else if (status === 'error') {
+      this.dispatch('RETRY');
+      this.loadAt(this.state.position, true);
     }
   }
 
@@ -504,18 +508,19 @@ export class AudioEngine {
   private afterAsking(book: PlayerBook, go: () => void): void {
     // Pressing Play again while the first press waits changes nothing.
     if (this.waitingToPlay?.bookId === book.id) return;
-    const answer = this.options.beforePlay?.(book) ?? null;
+    const ticket = ++this.playTicket;
+    const stillWanted = () => this.waitingToPlay?.ticket === ticket;
+    const answer = this.options.beforePlay?.(book, stillWanted) ?? null;
     if (!answer) {
       go();
       return;
     }
     this.unlockAudio();
-    const ticket = ++this.playTicket;
     this.waitingToPlay = { ticket, bookId: book.id };
     void answer
       .catch(() => 'go' as const)
       .then((verdict) => {
-        if (this.waitingToPlay?.ticket !== ticket) return;
+        if (!stillWanted()) return;
         this.waitingToPlay = null;
         if (verdict === 'go') go();
       });
@@ -596,9 +601,7 @@ export class AudioEngine {
   }
 
   retry(): void {
-    if (this.state.status !== 'error') return;
-    this.dispatch('RETRY');
-    this.loadAt(this.state.position, true);
+    if (this.state.status === 'error') this.play();
   }
 
   /** Jump to a book time. Keeps playing if it was playing, stays paused if it was paused. */
@@ -722,7 +725,9 @@ export class AudioEngine {
       const audio = this.audio;
       if (!audio || this.switching || this.pendingOffset !== null || this.trackIndex === -1) return;
       if (this.state.status === 'idle' || this.state.status === 'finished') return;
-      this.setPosition(toBookTime(this.timeline, this.trackIndex, audio.currentTime));
+      const position = toBookTime(this.timeline, this.trackIndex, audio.currentTime);
+      if (this.isPausedDrift(position)) return;
+      this.setPosition(position);
       this.stopAtChapterEnd();
     },
     ended: () => this.onTrackEnded(),
@@ -1025,12 +1030,22 @@ export class AudioEngine {
     if (!book || !audio || this.trackIndex === -1 || this.pendingOffset !== null) return;
     if (status === 'idle' || status === 'finished' || status === 'loading') return;
     const position = toBookTime(this.timeline, this.trackIndex, audio.currentTime);
-    if (position === this.state.position) return;
+    if (position === this.state.position || this.isPausedDrift(position)) return;
     this.state = {
       ...this.state,
       position,
       chapterIndex: chapterIndexAt(book.chapters, position),
     };
+  }
+
+  /**
+   * A paused element that landed a hair away from where it was put has not moved. Saving that
+   * would give an old place a fresh time, and sync would take it for the latest one.
+   */
+  private isPausedDrift(position: number): boolean {
+    return (
+      this.state.status === 'paused' && Math.abs(position - this.state.position) < PAUSED_DRIFT_S
+    );
   }
 
   private save(sync = true, leaving = false): Promise<void> {

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
+import { getConflictPrompt } from '@/features/sync/client/prompt-registry';
 import { ConflictDialog } from '@/features/sync/components/conflict-dialog';
 import { getPlayer, usePlayerSelector } from '../player';
 import { useNowPlayingOpen } from '../ui/player-ui';
@@ -15,6 +16,8 @@ function usePlayerShortcuts(enabled: boolean): void {
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
+      // Moving the book now would answer the question behind the listener's back.
+      if (getConflictPrompt()?.getQuestion()) return;
       const el = event.target instanceof HTMLElement ? event.target : null;
       const shortcut = shortcutFor({
         key: event.key,

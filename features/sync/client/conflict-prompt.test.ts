@@ -97,6 +97,13 @@ describe('Play', () => {
     });
   });
 
+  it('does not open over something the listener started meanwhile', async () => {
+    const t = await setup();
+    await saveConflict(t.db, 'me', conflict);
+    expect(await t.prompt.beforePlay(book, () => false)).toBe('hold');
+    expect(t.prompt.getQuestion()).toBeNull();
+  });
+
   it(`waits no longer than ${PULL_WAIT_MS} ms`, async () => {
     const t = await setup();
     t.pull.mockImplementation(() => new Promise(() => {}));

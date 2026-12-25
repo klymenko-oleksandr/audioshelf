@@ -44,7 +44,7 @@ export function getPlayer(): AudioEngine {
     resolveBook: (bookId) => loadPlayerBook(bookId),
     onPlaybackStart: tabs.announce,
     settings: getSettings,
-    beforePlay: (book) => getConflictPrompt()?.beforePlay(book) ?? null,
+    beforePlay: (book, stillWanted) => getConflictPrompt()?.beforePlay(book, stillWanted) ?? null,
     // A guest has nothing to choose between.
     isHeld: async (bookId) =>
       getTabOwner() !== null && Boolean(await currentConflict(getLocalDb(), bookId)),

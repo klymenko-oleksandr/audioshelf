@@ -188,6 +188,19 @@ test('closing keeps this place and does not ask again', async ({ page }) => {
   await expect(dialog).toHaveCount(0);
 });
 
+test('arrow keys do not move the book under the question', async ({ page }) => {
+  const server = await listenHere(page);
+  server.phone(1500);
+  await player(page).getByRole('button', { name: 'Play', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: /You got further/ });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('ArrowRight');
+  await page.waitForTimeout(500);
+  await dialog.getByRole('button', { name: 'Jump to Safari on iPhone' }).click();
+  await expect(player(page).getByRole('button', { name: 'Pause' })).toBeVisible();
+  await expect.poll(() => lastPush(server).position).toBeGreaterThanOrEqual(1500);
+});
+
 test('a reopened book takes a close newer place silently', async ({ page }) => {
   const server = await listenHere(page);
   server.phone(90);

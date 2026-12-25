@@ -50,18 +50,28 @@ export class ConflictPrompt {
     return () => void this.listeners.delete(listener);
   };
 
-  /** `null` for a guest, who plays at once. */
-  beforePlay(book: PlayerBook): Promise<'go' | 'hold'> | null {
+  /**
+   * `null` for a guest, who plays at once. The question does not open once `stillWanted` says
+   * the listener paused or started something else; it stays pending for the next Play.
+   */
+  beforePlay(
+    book: PlayerBook,
+    stillWanted: () => boolean = () => true,
+  ): Promise<'go' | 'hold'> | null {
     if (!this.deps.signedIn()) return null;
-    return this.ask(book, ++this.asked);
+    return this.ask(book, ++this.asked, stillWanted);
   }
 
-  private async ask(book: PlayerBook, ticket: number): Promise<'go' | 'hold'> {
+  private async ask(
+    book: PlayerBook,
+    ticket: number,
+    stillWanted: () => boolean,
+  ): Promise<'go' | 'hold'> {
     if (this.deps.online()) await this.briefPull();
     const conflict = await currentConflict(this.deps.db, book.id);
     if (!conflict) return 'go';
     const devices = await readDevices(this.deps.db);
-    if (ticket === this.asked) this.show({ book, conflict, devices });
+    if (ticket === this.asked && stillWanted()) this.show({ book, conflict, devices });
     return 'hold';
   }
 

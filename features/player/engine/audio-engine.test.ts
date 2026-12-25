@@ -1698,4 +1698,59 @@ describe('a restored book and sync (6d-1)', () => {
     expect(t.engine.getState()).toMatchObject({ position: 300 });
     expect(t.engine.getState().book?.id).toBe('b');
   });
+
+  it('tells the one it asked when the waiting Play was overruled', async () => {
+    const wanted: (() => boolean)[] = [];
+    const t = await restored({
+      beforePlay: (_book, stillWanted) => {
+        wanted.push(stillWanted);
+        return new Promise(() => {});
+      },
+    });
+    t.engine.play();
+    expect(wanted[0]!()).toBe(true);
+    t.engine.playChapter(1);
+    expect(wanted[0]!()).toBe(false);
+  });
+
+  it('does not take the rounding of a paused element for a new place', async () => {
+    const g = gate();
+    const t = await restored({ beforePlay: g.beforePlay, isHeld: async () => true });
+    t.engine.play();
+    t.audio.becomeReady();
+    await arrive(t);
+    await g.reply('hold');
+    // The browser lands next to the time it was asked for.
+    t.audio.advanceTo(100.004);
+    await t.engine.flush();
+    expect(t.position()).toBe(700);
+    expect(t.saved()!.position).toBe(1500);
+  });
+
+  it('asks before trying again after an error, too', async () => {
+    const g = gate();
+    const t = await restored({ beforePlay: g.beforePlay, isHeld: async () => true });
+    t.engine.playChapter(1);
+    t.audio.fail();
+    expect(t.status()).toBe('error');
+    const calls = t.audio.playCalls;
+    t.engine.retry();
+    await g.reply('hold');
+    expect(t.audio.playCalls).toBe(calls);
+
+    // Keeping this place has to start the book, although the place did not change.
+    t.engine.playPlace(book, t.engine.getProgress('a')!, true);
+    expect(t.status()).toBe('loading');
+    expect(t.audio.playCalls).toBe(calls + 1);
+  });
+
+  it('plays even if loading failed while it waited', async () => {
+    const g = gate();
+    const t = await restored({ beforePlay: g.beforePlay });
+    t.engine.play();
+    t.audio.fail();
+    await g.reply('go');
+    expect(t.status()).toBe('loading');
+    expect(t.audio.playCalls).toBe(1);
+  });
 });
