@@ -246,6 +246,7 @@
       "heading": "Sort by",
       "options": {
         "newest": "Newest",
+        "popular": "Most popular",
         "length": "Shortest first",
         "title": "Title (A–Z)"
       }

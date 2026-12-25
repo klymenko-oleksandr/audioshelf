@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, isNull, or, sql, sum, type SQL } from 'drizzle-orm';
 import type { AnyPgColumn, PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import * as schema from '@/db/schema';
 import type { PlayerBook } from '@/features/player/core';
@@ -12,7 +12,7 @@ import { publicUrl } from '@/lib/r2/keys';
  */
 export type CatalogueDb = PgDatabase<PgQueryResultHKT, typeof schema>;
 
-const { books, tracks, chapters, categories, authors, narrators } = schema;
+const { books, bookPlays, tracks, chapters, categories, authors, narrators } = schema;
 const live = and(eq(books.status, 'published'), isNull(books.deletedAt));
 
 /** The dev-URL fallback keeps local runs and tests working without an .env file. */
@@ -41,6 +41,12 @@ export interface BookSummary {
   ongoing: boolean;
 }
 
+/** A book on a list page (Explore, Category, Author), which can be sorted by popularity. */
+export interface ListedBook extends BookSummary {
+  /** Plays counted since the book went live (`features/plays`). */
+  plays: number;
+}
+
 /** A book in "Continue listening": the card also says which chapter the listener is in. */
 export interface ContinueBook extends BookSummary {
   /** Book time where each chapter starts, in order. */
@@ -65,7 +71,7 @@ export interface CategoryCount extends CategoryRef {
 
 /** A category page: the category and all of its live books, newest first. */
 export interface CategoryDetail extends CategoryRef {
-  books: BookSummary[];
+  books: ListedBook[];
 }
 
 /** A narrator on an author page, with how many of the author's books they read. */
@@ -76,7 +82,7 @@ export interface NarratorCount extends PersonRef {
 /** An author page: bio, all live books newest first, and who reads them. */
 export interface AuthorDetail extends PersonRef {
   bio: string | null;
-  books: BookSummary[];
+  books: ListedBook[];
   /** Most books first. */
   narrators: NarratorCount[];
   /** Total length of the author's live books. */
@@ -126,6 +132,23 @@ const toSummary = (row: SummaryRow): BookSummary => ({
   ongoing: row.ongoing,
 });
 
+/** Adds each book's plays, all days together. */
+async function withPlays(db: CatalogueDb, summaries: BookSummary[]): Promise<ListedBook[]> {
+  if (summaries.length === 0) return [];
+  const rows = await db
+    .select({ bookId: bookPlays.bookId, plays: sum(bookPlays.plays).mapWith(Number) })
+    .from(bookPlays)
+    .where(
+      inArray(
+        bookPlays.bookId,
+        summaries.map((book) => book.id),
+      ),
+    )
+    .groupBy(bookPlays.bookId);
+  const plays = new Map(rows.map((row) => [row.bookId, row.plays]));
+  return summaries.map((book) => ({ ...book, plays: plays.get(book.id) ?? 0 }));
+}
+
 /** Live books, newest first ("New releases"). */
 export async function listNewReleases(db: CatalogueDb, limit = 24): Promise<BookSummary[]> {
   const rows = await db.query.books.findMany({
@@ -169,8 +192,8 @@ export async function listCategoryRows(db: CatalogueDb, perRow = 12): Promise<Ca
 export const LIST_LIMIT = 500;
 
 /** Every live book, newest first (Explore). */
-export const listAllBooks = (db: CatalogueDb): Promise<BookSummary[]> =>
-  listNewReleases(db, LIST_LIMIT);
+export const listAllBooks = async (db: CatalogueDb): Promise<ListedBook[]> =>
+  withPlays(db, await listNewReleases(db, LIST_LIMIT));
 
 /**
  * Categories that have live books, in the admin's order, with their book counts. Empty
@@ -211,7 +234,7 @@ export async function getCategoryBySlug(
     orderBy: [desc(books.publishedAt), asc(books.title)],
     limit: LIST_LIMIT,
   });
-  return { ...ref, books: rows.map(toSummary) };
+  return { ...ref, books: await withPlays(db, rows.map(toSummary)) };
 }
 
 /**
@@ -244,7 +267,7 @@ export async function getAuthorBySlug(db: CatalogueDb, slug: string): Promise<Au
     slug: author.slug,
     name: author.name,
     bio: author.bio,
-    books: rows.map(toSummary),
+    books: await withPlays(db, rows.map(toSummary)),
     narrators: [...narrators.values()].sort(
       (a, b) => b.bookCount - a.bookCount || a.name.localeCompare(b.name, 'uk'),
     ),

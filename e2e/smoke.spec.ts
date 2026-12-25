@@ -904,8 +904,13 @@ test.describe('catalogue', () => {
     await expect(cardsIn(page)).toContainText(['Старша книга', 'Три тони']);
     await expect(main.getByRole('button', { name: 'Sort: Shortest first' })).toBeVisible();
 
-    // Back to the default leaves a clean URL, and sorting added no history entries.
     await main.getByRole('button', { name: 'Sort: Shortest first' }).click();
+    await page.getByRole('menuitemradio', { name: 'Most popular' }).click();
+    await expect(page).toHaveURL(/\/explore\?sort=popular$/);
+    await expect(cardsIn(page)).toContainText(['Старша книга', 'Три тони']);
+
+    // Back to the default leaves a clean URL, and sorting added no history entries.
+    await main.getByRole('button', { name: 'Sort: Most popular' }).click();
     await page.getByRole('menuitemradio', { name: 'Newest' }).click();
     await expect(page).toHaveURL(/\/explore$/);
     await expect(cardsIn(page)).toContainText(['Три тони', 'Старша книга']);
@@ -945,8 +950,11 @@ test.describe('catalogue', () => {
       page.getByRole('complementary').getByRole('link', { name: 'Explore', exact: true }),
     ).toHaveAttribute('aria-current', 'page');
 
-    // An unknown sort falls back to newest.
+    // Most played first; an unknown sort falls back to newest.
     await page.goto('/category/fiction?sort=popular');
+    await expect(cardsIn(page)).toContainText(['Старша книга', 'Три тони']);
+    await expect(main.getByRole('button', { name: 'Sort: Most popular' })).toBeVisible();
+    await page.goto('/category/fiction?sort=rating');
     await expect(cardsIn(page)).toContainText(['Три тони', 'Старша книга']);
 
     const context = await browser.newContext({ viewport: DESKTOP, locale: 'uk-UA' });
@@ -989,6 +997,11 @@ test.describe('catalogue', () => {
     await books.getByRole('button', { name: 'Sort: Newest' }).click();
     await page.getByRole('menuitemradio', { name: 'Shortest first' }).click();
     await expect(page).toHaveURL(/\/author\/lesia-testova\?sort=length$/);
+    await expect(books.getByRole('article')).toContainText(['Старша книга', 'Три тони']);
+
+    await books.getByRole('button', { name: 'Sort: Shortest first' }).click();
+    await page.getByRole('menuitemradio', { name: 'Most popular' }).click();
+    await expect(page).toHaveURL(/\/author\/lesia-testova\?sort=popular$/);
     await expect(books.getByRole('article')).toContainText(['Старша книга', 'Три тони']);
 
     const readers = main.getByRole('region', { name: 'Read by' });

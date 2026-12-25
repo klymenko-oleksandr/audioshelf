@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { parseBookSort, sortBooks, sortHref } from './sort';
 
 describe('parseBookSort', () => {
-  it('accepts the three sorts', () => {
+  it('accepts every sort', () => {
     expect(parseBookSort('newest')).toBe('newest');
+    expect(parseBookSort('popular')).toBe('popular');
     expect(parseBookSort('length')).toBe('length');
     expect(parseBookSort('title')).toBe('title');
   });
@@ -11,7 +12,7 @@ describe('parseBookSort', () => {
   it('falls back to newest for anything else', () => {
     expect(parseBookSort(undefined)).toBe('newest');
     expect(parseBookSort('')).toBe('newest');
-    expect(parseBookSort('popular')).toBe('newest');
+    expect(parseBookSort('rating')).toBe('newest');
     expect(parseBookSort('TITLE')).toBe('newest');
   });
 
@@ -32,19 +33,31 @@ describe('sortHref', () => {
 describe('sortBooks', () => {
   // Newest first, as the queries return them.
   const books = [
-    { title: 'Яблуневий сад', durationSeconds: 7200 },
-    { title: 'Іліада', durationSeconds: 3600 },
-    { title: 'Єретик', durationSeconds: 3600 },
-    { title: 'Animal Farm', durationSeconds: 10800 },
-    { title: 'Ґудзик', durationSeconds: 600 },
-    { title: 'Том 10', durationSeconds: 900 },
-    { title: 'Том 2', durationSeconds: 1200 },
+    { title: 'Яблуневий сад', durationSeconds: 7200, plays: 0 },
+    { title: 'Іліада', durationSeconds: 3600, plays: 7 },
+    { title: 'Єретик', durationSeconds: 3600, plays: 0 },
+    { title: 'Animal Farm', durationSeconds: 10800, plays: 12 },
+    { title: 'Ґудзик', durationSeconds: 600, plays: 7 },
+    { title: 'Том 10', durationSeconds: 900, plays: 0 },
+    { title: 'Том 2', durationSeconds: 1200, plays: 1 },
   ];
   const titles = (sort: Parameters<typeof sortBooks>[1]) =>
     sortBooks(books, sort).map((book) => book.title);
 
   it('newest keeps the order it was given', () => {
     expect(titles('newest')).toEqual(books.map((book) => book.title));
+  });
+
+  it('popular puts the most played first; equal counts stay newest first', () => {
+    expect(titles('popular')).toEqual([
+      'Animal Farm',
+      'Іліада',
+      'Ґудзик',
+      'Том 2',
+      'Яблуневий сад',
+      'Єретик',
+      'Том 10',
+    ]);
   });
 
   it('length puts the shortest first; equal lengths stay newest first', () => {

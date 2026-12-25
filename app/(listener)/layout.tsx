@@ -4,6 +4,7 @@ import { AppShell } from '@/components/shell/app-shell';
 import { Splash } from '@/components/shell/splash';
 import { GuestNudge } from '@/features/guest/components/guest-nudge';
 import { WelcomeGate } from '@/features/guest/components/welcome-gate';
+import { PlayCounter } from '@/features/plays/components/play-counter';
 import { SyncRunner } from '@/features/sync/components/sync-runner';
 
 /**
@@ -22,6 +23,7 @@ export default function ListenerLayout({ children }: Readonly<{ children: ReactN
         <GuestNudge />
       </Suspense>
       <SyncRunner />
+      <PlayCounter />
       <AppReady />
     </>
   );
