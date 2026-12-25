@@ -5,7 +5,7 @@ Home, Explore, Category, Book, Author, Search — the read path (Phase 3).
 - `data/` — read queries (`queries.ts`, tested against an in-memory Postgres) and their cached
   versions for pages and route handlers (`index.ts`, tag `catalogue`). `continue-books.ts` is
   the browser side of `GET /api/catalogue/books?ids=`.
-- `sort.ts` — the sort orders of book lists (`?sort=newest|length|title`): parsing the URL
+- `sort.ts` — the sort orders of book lists (`?sort=newest|popular|length|title`): parsing the URL
   value and sorting a list. Lists are sorted here, not in SQL, so titles follow the Ukrainian
   alphabet whatever the database collation is.
 - `names.ts` — a category's name in the interface language, avatar initials for people.

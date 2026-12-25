@@ -5,6 +5,7 @@ import { Splash } from '@/components/shell/splash';
 import { ServiceWorkerRunner } from '@/features/downloads/components/service-worker-runner';
 import { GuestNudge } from '@/features/guest/components/guest-nudge';
 import { WelcomeGate } from '@/features/guest/components/welcome-gate';
+import { PlayCounter } from '@/features/plays/components/play-counter';
 import { SyncRunner } from '@/features/sync/components/sync-runner';
 
 /**
@@ -24,6 +25,7 @@ export default function ListenerLayout({ children }: Readonly<{ children: ReactN
       </Suspense>
       <SyncRunner />
       <ServiceWorkerRunner />
+      <PlayCounter />
       <AppReady />
     </>
   );

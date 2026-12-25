@@ -45,3 +45,8 @@ INSERT INTO chapters (book_id, position, title, start_seconds, end_seconds) VALU
 
 -- Cover keys on "Три тони": the UI must still draw the typographic cover, not an <img>.
 UPDATE books SET cover_large_key = 'covers/try-tony/1000.jpg', cover_medium_key = 'covers/try-tony/500.jpg', cover_small_key = 'covers/try-tony/250.jpg' WHERE slug = 'try-tony';
+
+-- The older book is the most played, so "Most popular" differs from "Newest". The count is far
+-- above what the specs' own playback can add to the other book.
+INSERT INTO book_plays (book_id, day, plays) VALUES
+  ('30000000-0000-4000-8000-000000000002', '2026-03-02', 50);
