@@ -12,6 +12,8 @@ export interface PlayerTrack {
   url: string;
   /** Length of the file in seconds. */
   duration: number;
+  /** Size of the file in bytes, when the server knows it (downloads show and check it). */
+  size?: number;
 }
 
 export interface PlayerChapter {

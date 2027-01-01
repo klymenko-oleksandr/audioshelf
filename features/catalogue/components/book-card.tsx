@@ -4,6 +4,7 @@ import {
   RiDeleteBinLine,
   RiDownload2Fill,
   RiDownload2Line,
+  RiErrorWarningLine,
   RiHeartFill,
   RiHeartLine,
   RiMore2Line,
@@ -11,6 +12,7 @@ import {
   RiPlayListAddFill,
   RiPlayListAddLine,
   RiShareForwardLine,
+  RiTimeLine,
   RiUser3Line,
 } from '@remixicon/react';
 import Link from 'next/link';
@@ -45,7 +47,11 @@ export interface BookCardBook {
 }
 
 export type BookCardDownload =
-  { status: 'none' } | { status: 'downloading'; pct: number } | { status: 'done' };
+  | { status: 'none' }
+  /** `waiting`: in line, or paused until there is a (Wi-Fi) connection. */
+  | { status: 'downloading'; pct: number; waiting?: boolean }
+  | { status: 'done' }
+  | { status: 'failed' };
 
 export interface BookCardProps {
   book: BookCardBook;
@@ -57,7 +63,7 @@ export interface BookCardProps {
   onPlay: () => void;
   onToggleLike: () => void;
   onToggleListenLater: () => void;
-  /** Start a download, or remove one that exists or is in progress. */
+  /** Start a download, try a failed one again, or remove one that exists or is in progress. */
   onToggleDownload: () => void;
   onShare: () => void;
   className?: string;
@@ -106,12 +112,18 @@ export function BookCard({
   const authorHref = `/author/${book.authorSlug}`;
   const started = progressPct > 0;
   const hasDownload = download.status !== 'none';
+  const downloadAction =
+    download.status === 'none'
+      ? 'download'
+      : download.status === 'failed'
+        ? 'retryDownload'
+        : 'removeDownload';
 
   const playLabel = t(started ? 'resume' : 'play', { title: book.title });
   const laterLabel = t(listenLater ? 'removeListenLater' : 'addListenLater');
-  const downloadLabel = t(hasDownload ? 'removeDownload' : 'download');
+  const downloadLabel = t(downloadAction);
   const LaterIcon = listenLater ? RiPlayListAddFill : RiPlayListAddLine;
-  const DownloadIcon = hasDownload ? RiDeleteBinLine : RiDownload2Line;
+  const DownloadIcon = downloadAction === 'removeDownload' ? RiDeleteBinLine : RiDownload2Line;
 
   function cancelLongPress() {
     if (longPress.current !== null) {
@@ -210,12 +222,28 @@ export function BookCard({
         ) : null}
         {download.status === 'downloading' ? (
           <span
-            title={t('downloading')}
+            title={t(download.waiting ? 'downloadWaiting' : 'downloading')}
             className="bg-background absolute bottom-3 left-2 inline-flex h-6.5 items-center gap-1 rounded-full px-2 text-[11px] font-semibold tabular-nums shadow-sm"
           >
-            <Spinner className="size-2.5 border-[1.5px]" />
-            <span className="sr-only">{t('downloading')}</span>
+            {download.waiting ? (
+              <RiTimeLine size={12} aria-hidden />
+            ) : (
+              <Spinner className="size-2.5 border-[1.5px]" />
+            )}
+            <span className="sr-only">
+              {t(download.waiting ? 'downloadWaiting' : 'downloading')}
+            </span>
             {Math.round(download.pct)}%
+          </span>
+        ) : null}
+
+        {download.status === 'failed' ? (
+          <span
+            title={t('downloadFailed')}
+            className={cn(badge, 'text-destructive bottom-3 left-2 size-6.5')}
+          >
+            <RiErrorWarningLine size={14} aria-hidden />
+            <span className="sr-only">{t('downloadFailed')}</span>
           </span>
         ) : null}
 

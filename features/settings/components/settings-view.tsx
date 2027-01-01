@@ -1,10 +1,15 @@
 'use client';
 
+import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { LanguageSwitcher } from '@/components/language-switcher';
 import { AccountCard } from '@/features/account/components/account-card';
-import { Badge } from '@/components/ui/badge';
+import { buttonVariants } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { DownloadSettingsRows } from '@/features/downloads/components/download-settings';
+import { useDownloads } from '@/features/downloads/use-downloads';
+import { useSizeLabel } from '@/features/downloads/use-size-label';
+import { cn } from '@/lib/utils';
 import {
   type SettingKey,
   type Settings,
@@ -29,6 +34,8 @@ export function SettingsView() {
   const t = useTranslations('settings');
   const settings = useSettings();
   const loaded = useSettingsLoaded();
+  const sizeLabel = useSizeLabel();
+  const downloadedBytes = useDownloads().items.reduce((sum, item) => sum + item.savedBytes, 0);
 
   if (!loaded) {
     return (
@@ -100,26 +107,12 @@ export function SettingsView() {
           </Row>
         </Card>
 
-        <Card title={t('downloads.title')} badge={<Badge variant="secondary">{t('soon')}</Badge>}>
-          <Row title={t('downloads.wifiOnly')} hint={t('downloads.wifiOnlyHint')}>
-            <Switch label={t('downloads.wifiOnly')} checked={true} onChange={() => {}} disabled />
-          </Row>
-          <Row title={t('downloads.autoRemove')} hint={t('downloads.autoRemoveHint')}>
-            <Switch
-              label={t('downloads.autoRemove')}
-              checked={false}
-              onChange={() => {}}
-              disabled
-            />
-          </Row>
-          <Row title={t('downloads.storage')} hint={t('downloads.storageHint')}>
-            <button
-              type="button"
-              disabled
-              className="border-border rounded-md border px-3 py-1.5 text-sm font-medium disabled:opacity-50"
-            >
+        <Card title={t('downloads.title')}>
+          <DownloadSettingsRows />
+          <Row title={t('downloads.storage')} hint={sizeLabel(downloadedBytes)}>
+            <Link href="/downloads" className={cn(buttonVariants({ variant: 'outline' }))}>
               {t('downloads.manage')}
-            </button>
+            </Link>
           </Row>
         </Card>
       </div>

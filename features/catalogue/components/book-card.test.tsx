@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { NextIntlClientProvider } from 'next-intl';
 import { describe, expect, it, vi } from 'vitest';
@@ -70,6 +70,17 @@ describe('BookCard', () => {
   it('has no ongoing label for a complete book', () => {
     renderCard();
     expect(screen.queryByText('Ongoing')).not.toBeInTheDocument();
+  });
+
+  it('a waiting download says so, and a failed one offers to try again', async () => {
+    renderCard({ download: { status: 'downloading', pct: 0, waiting: true } });
+    expect(screen.getByText('Waiting to download')).toBeInTheDocument();
+    cleanup();
+    const { onToggleDownload } = renderCard({ download: { status: 'failed' } });
+    expect(screen.getByText('Download failed')).toBeInTheDocument();
+    await userEvent.click(screen.getAllByRole('button', { name: 'More actions' })[0]!);
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Retry download' }));
+    expect(onToggleDownload).toHaveBeenCalled();
   });
 
   it('shows download progress while downloading', () => {

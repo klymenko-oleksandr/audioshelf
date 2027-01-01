@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as schema from '@/db/schema';
 import { validateBook } from '@/features/player/core';
@@ -307,6 +308,16 @@ describe('getPlayerBook', () => {
     });
     const book = await getPlayerBook(t.db, ids.older!);
     expect(book?.tracks).toHaveLength(2);
+  });
+
+  it('gives the size of a file when it is known', async () => {
+    const [first] = (await getPlayerBook(t.db, ids.older!))!.tracks;
+    expect(first?.size).toBeUndefined();
+    await t.db
+      .update(schema.tracks)
+      .set({ sizeBytes: 4_800_000 })
+      .where(eq(schema.tracks.id, first!.id));
+    expect((await getPlayerBook(t.db, ids.older!))!.tracks[0]?.size).toBe(4_800_000);
   });
 
   it('returns null for books that are not live, unknown ids and ids that are not UUIDs', async () => {

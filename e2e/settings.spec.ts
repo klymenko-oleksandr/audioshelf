@@ -8,14 +8,13 @@ const theme = (page: import('@playwright/test').Page) =>
   page.evaluate(() => document.documentElement.getAttribute('data-theme'));
 
 test.describe('settings', () => {
-  test('shows every section, with Downloads disabled', async ({ page }) => {
+  test('shows every section', async ({ page }) => {
     await page.goto('/settings');
     await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
     for (const name of ['Playback', 'Appearance', 'Downloads']) {
       await expect(page.getByRole('heading', { name, level: 2 })).toBeVisible();
     }
-    await expect(page.getByRole('switch', { name: 'Download over Wi-Fi only' })).toBeDisabled();
-    await expect(page.locator('#content').getByText('Soon')).toBeVisible();
+    await expect(page.locator('#content').getByText('Soon')).toHaveCount(0);
   });
 
   test('the theme applies at once and survives a reload', async ({ page }) => {
